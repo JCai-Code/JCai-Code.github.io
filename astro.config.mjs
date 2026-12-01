@@ -13,8 +13,8 @@ export default defineConfig({
      		},
 			social: [{ icon: 'github', label: 'GitHub', href: 'https://github.com/JCai-Code' }],
 			head: [
-				{ 
-					tag: 'script', 
+				{
+					tag: 'script',
 					attrs: {
 						src: 'https://cdn.busuanzi.cc/busuanzi/3.6.9/busuanzi.min.js',
 						defer: true,
@@ -30,13 +30,16 @@ export default defineConfig({
 				// 	],
 				// },
 				{
-					label: 'SAST',
-					items: [{ autogenerate: { directory: 'SAST' } }],
+					label: '代码静态分析',
+          items: [
+            {
+              autogenerate:
+              {
+                directory: 'SAST'
+              }
+            }
+          ],
 				},
-				{
-					label: 'CI/CD',
-					items: [{ autogenerate: { directory: 'CI:CD' } }],
-				}
 			],
 		}),
 	],
