@@ -7,7 +7,8 @@ export default defineConfig({
 	site: 'https://jcai-code.github.io',
 	integrations: [
 		starlight({
-			title: 'My Docs',
+      title: 'JCai Engineering Notes',
+			description: 'Devops、CI/CD、静态代码分析笔记',
 			components: {
         		Search: './src/components/CustomSearch.astro',
      		},

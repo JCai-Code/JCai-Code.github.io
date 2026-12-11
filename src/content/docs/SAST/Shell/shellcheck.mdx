@@ -1,3 +1,143 @@
 ---
 title: shellcheck 简介
 ---
+Shell 脚本通常最初只是几个便捷的命令。随着时间的推移，它们会发展成为部署工具、备份作业、健康检查程序、安装程序和生产自动化工具。此时，一个引用错误或错误的退出代码都可能造成远超预期的损害。
+
+为了在脚本部署到生产集群之前发现这些隐藏的错误，可以使用**静态代码分析**工具。无需实际执行代码即可扫描源代码文件块，并将语法模式与已知的反模式、极端情况和安全漏洞数据库进行匹配。
+
+在 bash 脚本社区中，静态分析的行业标准是 **ShellCheck**。分析常见的告警类别，并将其集成到门禁流程中。
+
+# 了解 ShellCheck 告警级别
+
+当 ShellCheck 在脚本中标记出一个问题时，它会分配一个以 **SC** 为前缀的特定规则标识号（例如， `SC2086` ），并将该问题映射到四个标准化告警级别之一。
+
+- **Error**: 存在严重错误，几乎肯定会导致脚本崩溃、解析失败或在标准条件下运行异常。
+- **Warning**: 语法反模式经常会导致意想不到的副作用，例如意外的单词分割或函数内部的变量掩码。
+- **Info**: 代码格式建议或一些不会导致错误但可以写得更简洁的细微风格选择。
+- **Style**:  提出一些小建议，以提高代码的一致性、可读性或对现代 POSIX 标准的遵守程度。
+
+# 分析常见的 ShellCheck 告警级别
+
+## SC2086
+
+这是 ShellCheck 最常见的告警之一。当您将变量展开后的结果直接传递给命令，而没有用双引号将其括起来时，就会出现这种警告。
+
+```shell
+#!/usr/bin/env bash
+set -uo pipefail
+
+# ShellCheck raises: SC2086: Double quote to prevent globbing and word splitting.
+target_path=/var/log/nginx/access log.txt
+rm $target_path
+```
+
+### Bug 原因
+
+由于 `$target_path` 中包含空格字符且没有加上引号，Bash 的单词分割机制会将其拆分为两个独立的参数： `/var/log/nginx/access`和 `log.txt` 。因此， `rm` 命令实际上试图删除两个根本不存在的文件，而非你原本想要删除的那个文件。
+
+### 解决方案
+
+用双引号将变量展开后的内容括起来，这样就能让 shell 解释器将整个展开后的字符串视作一个独立的参数。
+
+```shell
+rm "$target_path"
+```
+
+## SC2181
+
+许多开发人员在运行工具后，会立即通过检查特殊的退出状态参数变量（ `$?` ）来判断该命令是否执行失败。
+
+```shell
+#!/usr/bin/env bash
+set -uo pipefail
+
+# ShellCheck raises: SC2181: Check exit code directly as part of the condition.
+/usr/local/bin/sync_cluster_nodes.sh
+if [[ $? -ne 0 ]]; then
+    echo "Sync synchronization failed!" >&2
+    exit 1
+fi
+```
+
+### Bug 原因
+
+虽然这段代码能够正常运行，但它存在冗余问题，且容易引发一些隐蔽的错误。如果意外地在主要命令与 `if` 检查指令之间插入了某个辅助指令（比如用于诊断的 `echo` 指令），那么 `$?` 的值就会被该辅助指令的退出码所覆盖，从而掩盖原有的故障。
+
+### 解决方案
+
+直接将命令传递给条件检查封装函数，该函数会直接判断工具的退出状态，而无需通过额外的变量来检测。
+
+```shell
+if ! /usr/local/bin/sync_cluster_nodes.sh; then
+    echo "Sync synchronization failed!" >&2
+    exit 1
+fi
+```
+
+# 通过代码注释内联规则
+
+虽然 ShellCheck 的建议非常准确，但有时仍会遇到这样的情况：您的脚本刻意依赖某种特殊的 shell 行为。例如，您可能因为想要利用单词分割功能来拆分配置参数，而故意不使用双引号。
+
+为防止 ShellCheck 将某种刻意的设计选择误判为错误，您可以在代码中直接使用指令注释来禁用特定的规则。
+
+## 禁用特定的规则
+
+若要为某条命令行禁用特定的规则，可在该规则所在语句的正上方添加一条注释行，注明相应的规则代码即可。
+
+```shell
+#!/usr/bin/env bash
+set -uo pipefail
+
+# shellcheck disable=SC2086
+# We intentionally omit quotes here because we want word splitting to break 
+# this single string down into multiple separate operational flags for the binary
+compiler_flags="-O3 -Wall -Werror"
+gcc $compiler_flags main.c
+```
+
+通过将指令性注释直接放在命令行之前，可以避免针对该特定语句的告警出现，同时仍让脚本中的其他规则保持有效状态，从而确保安全机制依然完好无损。
+
+# 将 ShellCheck 集成到自动化 QA 流程中
+
+为了确保整个开发团队编写的代码都是干净且无错误的，可以在本地环境以及团队的集中式持续集成（CI/CD）流程中自动执行 ShellCheck 检查。
+
+## 本地 CLI 验证
+
+直接在终端提示符下，对本地 shell 脚本文件运行 ShellCheck，从而进行实时的合规性审计：
+
+```shell
+shellcheck --severity=warning /usr/local/bin/deploy.sh
+```
+
+启用 `--severity` 标志后，就可以忽略其他风格相关的建议，从而在进行本地编辑时，仅关注那些高风险的警告和错误。
+
+## 自动化的 GitHub Actions 验证流水线
+
+为确保不会有任何包含语法错误的脚本被合并到正式的生产代码仓库中，可在版本控制流程中加入 ShellCheck 验证步骤。以下是一个适用于 GitHub Actions pipeline 生产环境标准的配置模板（ `.github/workflows/lint.yml` ）：
+
+```yaml
+name: Bash Infrastructure Code Linting Suite
+
+on:
+  push:
+    branches: [ "main" ]
+  pull_request:
+    branches: [ "main" ]
+
+jobs:
+  static_analysis_audit:
+    name: Execute ShellCheck Scan
+    runs-on: ubuntu-latest
+
+    steps:
+    - name: Clone Source Repository Assets
+      uses: actions/checkout@v4
+
+    - name: Run ShellCheck Lint Engine
+      uses: ****/action-shellcheck@master
+      with:
+        severity: warning
+
+```
+
+在部署流程中加入这项静态分析检查，就能建立起一个可靠的质量控制机制，有助于发现各种边缘情况，防止语法错误的出现。
